@@ -1,0 +1,4 @@
+# Keep source bytes identical across Windows and Linux for manifest validation.
+* -text
+*.gz binary
+

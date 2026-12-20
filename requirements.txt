@@ -1,0 +1,13 @@
+# Install a compatible CUDA torch + torchvision pair first.
+ftfy
+regex
+tqdm
+PyYAML
+gdown
+scipy
+scikit-learn
+packaging
+Pillow
+numpy
+# Optional TOGA requires torch-geometric==2.6.1
+
