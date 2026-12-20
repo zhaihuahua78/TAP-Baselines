@@ -2,6 +2,8 @@
 
 **交付目标**　六个方法各 90 条成绩，共 540 条。最后把一个 `return_*.tar.gz` 文件下载到电脑，核验后交给组长。无需上传原来的 Tip-Adapter 项目，也不用下载训练缓存。
 
+**先确认分工。** 六项全跑按第 1–10 步执行。仅分配到 APE-T 和微调版 DMN 时，做完第 1–5 步直接进入[双模型补跑](#pair)，交付 180 条。六项已包含这两项，同一工作目录一次只开一个队列。
+
 本文按 Windows 电脑和一台 AutoDL 单卡 Linux 实例编写。标有 **云端** 的命令粘贴到 AutoDL 的 JupyterLab 终端。标有 **本机** 的命令在自己电脑的 PowerShell 执行。第一次按顺序做。已经开始跑的同学直接看[第 8 步](#step8)。
 
 ## 1. 在电脑上检查文件，打开云端终端
@@ -120,6 +122,57 @@ cd /root/autodl-tmp/upload
 echo "5806e77cd80f8b59890b7e101eabd078d9fb84e6937f9e85e4ecb61988df416f  ViT-B-16.pt" | sha256sum -c - && cp ViT-B-16.pt ~/.cache/clip/
 ```
 
+<a id="pair"></a>
+## 仅补跑 APE-T 和微调版 DMN
+
+**全跑六项请跳过本节，直接到[第 6 步](#step6)。** 本节所有命令使用同一组参数 `--methods APE-T DMN`。APE-T 训练残差和样本权重，DMN 由调度器自动传入 `--ft`，验证选参后锁定权重测试。无需手动加 `--ft`，不要导入旧 APE 或 DMN-TF 结果。
+
+**小试。** 在云端依次执行，等待结束。APE-T 使用 DTD，DMN 使用 Caltech101，均为 1-shot、seed 1。首次运行两项都应为 1/90。已通过的结果会自动跳过。
+
+```bash
+cd /root/autodl-tmp/TAP-Baselines
+python -u run.py smoke --methods APE-T DMN
+python run.py status --methods APE-T DMN
+```
+
+**正式启动或中断后续跑。** 先确认小试成功，当前目录没有其他队列运行。按 Ctrl+C 退出日志查看不会终止后台任务。
+
+```bash
+cd /root/autodl-tmp/TAP-Baselines
+nohup python -u run.py run --methods APE-T DMN >> pair.log 2>&1 < /dev/null &
+echo $! > pair.pid
+tail -f pair.log
+```
+
+**检查进度。** 如果出现 FAILED，查看对应格的日志。先确认原进程已退出，再按上段命令续跑。若是代码或环境版本不一致，请保留工作目录并联系组长。
+
+```bash
+cd /root/autodl-tmp/TAP-Baselines
+ps -p "$(cat pair.pid)" -o pid,etime,cmd
+tail -n 20 pair.log
+python run.py status --methods APE-T DMN
+```
+
+**打包。** 等进程退出，确认 APE-T 和 DMN 都是 90/90。两份 `results/方法/summary.csv` 各有 30 行数据，含 seed1、seed2、seed3、mean 和 std_ddof0。DMN 每组另有 val.log 记录选参。
+
+```bash
+cd /root/autodl-tmp/TAP-Baselines
+python run.py pack --methods APE-T DMN && sha256sum return_APE-T_DMN.tar.gz
+```
+
+**本机验收。** 从 JupyterLab 下载 `return_APE-T_DMN.tar.gz`，在文件所在目录打开 PowerShell。核对哈希与云端一致，两个计数应各为 90。交付压缩包和校验值后，本分工结束，无需继续第 6–10 步。
+
+```powershell
+$File = "return_APE-T_DMN.tar.gz"
+Get-FileHash -Algorithm SHA256 -LiteralPath $File
+$Entries = tar -tzf $File
+foreach ($Method in 'APE-T','DMN') {
+    $Count = @($Entries | Select-String "^$Method/[^/]+/[0-9]+/[123]/result\.json$").Count
+    Write-Output "$Method $Count/90"
+}
+```
+
+<a id="step6"></a>
 ## 6. 每个模型先跑一个小实验
 
 **云端**　下方任务在后台运行，关闭网页后仍继续，实例必须保持开机。
@@ -144,7 +197,7 @@ python run.py status
 
 ## 7. 启动正式实验
 
-**云端**　只启动一次。默认运行 GDA、ProKeR + CLAP、CLAP、TIMO-S、APE-T、DMN。不要另开一份任务，也不用手动循环 seed。
+**云端**　只启动一次。默认运行 GDA、ProKeR + CLAP、CLAP、TIMO-S、APE-T、微调版 DMN。每篇论文固定一个版本，不再跑单独的 ProKeR、TIMO、APE 或 DMN-TF。CLAP 来自另一篇论文。不要另开一份任务，也不用手动循环 seed。
 
 ```bash
 cd /root/autodl-tmp/TAP-Baselines

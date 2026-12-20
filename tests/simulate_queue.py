@@ -1,4 +1,4 @@
-import tempfile,shutil,sys,os
+import tempfile,shutil,sys,os,tarfile,csv
 from pathlib import Path
 from unittest.mock import patch
 from types import SimpleNamespace
@@ -14,11 +14,15 @@ with tempfile.TemporaryDirectory() as tmp:
     sys.path.insert(0,str(pkg))
     import run
     v=run.verify()
+    pair=['APE-T','DMN']
+    assert all(run.DEFAULT.count(m)==1 for m in pair)
+    assert not {'APE','DMN-TF'} & set(run.DEFAULT)
     def fake(args,cwd,env,stdout,**kwargs):
         if args[1]=='extract_features_all.py':
             c=cwd/'caches'/run.BACKBONE/env['SEED']/env['DS']
             c.mkdir(parents=True,exist_ok=True)
-            for n in ['common.done','test_f.pt','val_f.pt','test_l.pt','val_l.pt','text_weights_cupl_t_all.pt','text_weights_gpt_t.pt','keys_1shots.pt','values_1shots.pt','1_vecs_f.pt','1_labels_f.pt']:
+            k=env['SHOT']
+            for n in ['common.done','test_f.pt','val_f.pt','test_l.pt','val_l.pt','text_weights_cupl_t_all.pt','text_weights_gpt_t.pt',f'keys_{k}shots.pt',f'values_{k}shots.pt',f'{k}_vecs_f.pt',f'{k}_labels_f.pt']:
                 (c/n).touch()
         elif '--dataset_mode' in args:
             assert '--ft' in args
@@ -27,6 +31,10 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert env['LOCKED_WEIGHTS']=='[1.0, 2.0, 3.0]'
                 print('RESULT 56',file=stdout)
         else:
+            if env['METHOD']=='APE-T':
+                assert cwd.name=='TIMO' and args[1]=='main.py'
+                print('SELECT 0 1 2 256\nRESULT',50+int(env['SEED']),file=stdout)
+                return SimpleNamespace(returncode=0)
             print('SELECT 2 3\nRESULT 50 epoch_zero_based 4',file=stdout)
         return SimpleNamespace(returncode=0)
     with patch.object(torch.cuda,'get_device_name',return_value='mock'),patch.object(run.subprocess,'run',side_effect=fake) as mock:
@@ -42,6 +50,30 @@ with tempfile.TemporaryDirectory() as tmp:
             else:raise AssertionError
         assert not (run.OUT/'GDA/dtd/1/2/result.json').exists()
         import contextlib,io
+        # Exercise the documented two-method CLI without touching real results.
+        import torchvision
+        def run_pair(action):
+            sys.argv=['run.py',action,'--data',str(data),'--methods',*pair]
+            run.main()
+        with patch.object(torch.cuda,'is_available',return_value=True),contextlib.redirect_stdout(io.StringIO()):
+            run_pair('smoke')
+            run_pair('run')
+            calls=mock.call_count
+            run_pair('run')
+            assert mock.call_count==calls
+            run_pair('status')
+            run_pair('pack')
+        with tarfile.open(pkg/'return_APE-T_DMN.tar.gz') as archive:
+            names=archive.getnames()
+            for method in pair:
+                assert sum(n.startswith(method+'/') and n.endswith('/result.json') for n in names)==90
+                with (run.OUT/method/'summary.csv').open(newline='') as stream:
+                    rows=list(csv.DictReader(stream))
+                assert len(rows)==30
+                expected=(2/3)**0.5 if method=='APE-T' else 0
+                assert all(abs(float(row['std_ddof0'])-expected)<1e-10 for row in rows)
+            assert sum(n.endswith('/val.log') for n in names)==90
+        print('PASS: APE-T + fine-tuned DMN, 180 results, resume, three-seed summaries and pack')
         with contextlib.redirect_stdout(io.StringIO()):
             for ds in run.DATA:
                 for k in run.SHOTS:

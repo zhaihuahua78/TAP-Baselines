@@ -2,11 +2,24 @@
 
 **第一次在 AutoDL 跑实验，请从 [第 1 步开始，按顺序完成上传、运行和结果下载](AUTODL.md)。** 已拿到七个分卷的队员只需使用这个仓库。
 
+**只负责 APE-T 与微调版 DMN 的同学**，完成环境准备后请走[双模型补跑流程](AUTODL.md#pair)。两项已计入默认六项，合计 180 条，整队仍为 540 条。已经跑完六项的同学无需再跑。
+
 用于补齐 CLIP ViT-B/16 少样本对比实验。单卡串行运行，独立管理数据、缓存和结果。克隆本仓库即可使用，不依赖 Tip-Adapter 项目或旧实验压缩包。
 
 ## 实验范围
 
 每篇论文预先选定一个在少样本任务中表现突出的完整版本。全部数据集和 shot 共用同一名单，不根据本次 test 结果更换版本。
+
+| 论文对应方法 | 本次只跑 | 不重复跑 |
+|---|---|---|
+| APE | APE-T（训练版） | APE（免训练版） |
+| DMN | DMN（自动启用 `--ft`） | DMN-TF |
+| TIMO | TIMO-S | TIMO |
+| ProKeR | ProKeR + CLAP | 单独的 ProKeR |
+
+CLAP 有独立论文，保留其单独结果。APE-T 和微调版 DMN 是本轮预选版本，原表只有 APE 和 DMN-TF 的成绩，尚不能据此判定新版在本项目中更高。汇总时用新版本的三种子均值和标准差整行替换，保留旧表供核对。微调版 DMN 以验证集选参，移除旧行中表示测试标签搜索的 †。
+
+### 六项默认任务
 
 | 运行参数 | 主表方法 | 选型及实现 |
 |---|---|---|
@@ -62,7 +75,7 @@ python run.py pack
 
 ## 测试与来源
 
-`python tests/cpu.py` 验证合成特征下的计算，`python tests/simulate_queue.py DATA` 使用模拟进程验证调度、续跑、拒收错误记录及回传打包。真实 GPU 冒烟测试需运行 smoke。
+`python tests/cpu.py` 验证合成特征下的计算，`python tests/simulate_queue.py DATA` 在临时目录验证调度、续跑、拒收错误记录及回传打包，并检查 APE-T 与微调版 DMN 共 180 条模拟结果、三种子标准差及验证日志。真实 GPU 冒烟测试需运行 smoke。
 
 本仓库从本地实验源码整理，包含上游项目的适配代码。参见 src 内保留的 README 和 LICENSE，以及 [ProKeR](https://github.com/ybendou/ProKeR)、[TIMO](https://github.com/lyymuwu/TIMO)、[DMN](https://github.com/YBZh/DMN)、[CLIP](https://github.com/openai/CLIP)。建议用于团队私有协作，公开发布前核对各上游项目的授权范围。
 
