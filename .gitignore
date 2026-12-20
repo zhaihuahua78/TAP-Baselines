@@ -1,4 +1,7 @@
 /DATA/
+/.unpack.*/
+/upload/
+/*.pid
 /data/
 /results/
 /result/

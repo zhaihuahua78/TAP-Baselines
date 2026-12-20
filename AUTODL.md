@@ -1,0 +1,243 @@
+# 在 AutoDL 跑完六个对比模型
+
+**交付目标**　六个方法各 90 条成绩，共 540 条。最后把一个 `return_*.tar.gz` 文件下载到电脑，核验后交给组长。无需上传原来的 Tip-Adapter 项目，也不用下载训练缓存。
+
+本文按 Windows 电脑和一台 AutoDL 单卡 Linux 实例编写。标有 **云端** 的命令粘贴到 AutoDL 的 JupyterLab 终端。标有 **本机** 的命令在自己电脑的 PowerShell 执行。第一次按顺序做。已经开始跑的同学直接看[第 8 步](#step8)。
+
+## 1. 在电脑上检查文件，打开云端终端
+
+1. **本机**　把收到的七个文件放进同一个文件夹。文件名应为 `dataset.part.00` 到 `dataset.part.06`。前六份各 1 GiB，最后一份约 630 MiB。保留原文件名，不用逐个解压。
+2. **网页**　登录 [AutoDL 控制台](https://www.autodl.com/console/instance/list)，打开分配给你的实例。建议使用含 CUDA 版 PyTorch、torchvision 和 Python 3.10 或 3.11 的镜像。高 shot 的联合模型较占显存，先做第 6 步小试。
+3. **网页**　实例运行后，点击对应行的 **JupyterLab**。在启动器里点 **Terminal / 终端**。找不到启动器时点左上角的 **＋**。
+4. **云端**　复制下面整段，按回车。确认数据盘空间足够存放约 6.6 GiB 分卷、解压后的图像、权重和运行缓存。建议开跑前至少留 40 GiB，运行中继续关注剩余空间。
+
+```bash
+cd /root/autodl-tmp
+mkdir -p upload
+df -h .
+nvidia-smi
+python --version
+```
+
+如果没有识别到显卡，先确认实例是否以 GPU 模式开机。可以先传文件，暂缓跑实验。
+
+## 2. 把代码放到 AutoDL
+
+**云端**　首次运行执行以下命令。
+
+```bash
+cd /root/autodl-tmp
+git clone https://github.com/zhaihuahua78/TAP-Baselines.git
+cd /root/autodl-tmp/TAP-Baselines
+ls run.py prepare_data.sh dataset.sha256
+git rev-parse --short HEAD
+```
+
+能看到三个文件和一串提交编号就成功了。把编号记下来，方便排错。已经克隆过就直接进入该目录，实验开始后不要中途拉取新版。
+
+**如果克隆超时或需要 GitHub 登录**，可以走下面的网页路径。
+
+1. **本机**　用有仓库权限的账号打开 [GitHub 仓库](https://github.com/zhaihuahua78/TAP-Baselines)，点绿色 **Code → Download ZIP**。没有访问权限时请组长添加协作者，或由组长提供该 ZIP。不要在聊天里发送令牌。
+2. **网页**　在 JupyterLab 左侧进入 `autodl-tmp/upload`，上传 `TAP-Baselines-main.zip`。
+3. **云端**　仅在还没有 `TAP-Baselines` 目录时执行以下命令。看到已有目录提示时，先检查旧目录里有没有正在跑的任务或结果。
+
+```bash
+cd /root/autodl-tmp
+if [ ! -e TAP-Baselines ] && [ ! -e TAP-Baselines-main ]; then
+  python -m zipfile -e upload/TAP-Baselines-main.zip . && mv TAP-Baselines-main TAP-Baselines
+fi
+cd /root/autodl-tmp/TAP-Baselines
+ls run.py prepare_data.sh dataset.sha256
+```
+
+## 3. 上传七个分卷
+
+**方法 A，网页上传。** 在 JupyterLab 左侧文件栏进入 `autodl-tmp → upload`。点击向上箭头，选择七个分卷，也可以直接拖入。等待上传进度全部消失，刷新目录。若单个大文件上传中断，改用方法 B。
+
+**方法 B，Windows 命令上传。** 在 AutoDL 的实例列表找到 SSH 登录指令。假设显示 `ssh -p 35394 root@region-1.autodl.com`，则端口是 `35394`，登录地址是 `root@region-1.autodl.com`。下面的值只是示例，请换成自己实例显示的值。
+
+**本机 PowerShell**　打开存放七个分卷的文件夹，在地址栏输入 `powershell` 并回车。执行以下命令。首次连接请核对主机信息，按提示输入实例密码，输入时屏幕通常没有回显。
+
+```powershell
+$Port = 35394
+$Server = "root@region-1.autodl.com"
+$Parts = @(Get-ChildItem -File | Where-Object { $_.Name -match '^dataset\.part\.0[0-6]$' } | Select-Object -ExpandProperty FullName)
+if ($Parts.Count -ne 7) { throw "请在七个分卷所在的文件夹打开 PowerShell" }
+scp -P $Port @Parts "${Server}:/root/autodl-tmp/upload/"
+```
+
+如果只缺第 03 卷，在同一 PowerShell 窗口执行 `scp -P $Port .\dataset.part.03 "${Server}:/root/autodl-tmp/upload/"`。注意 scp 的端口参数使用大写 P。另见 [AutoDL 上传说明](https://www.autodl.com/docs/scp/)。
+
+## 4. 校验、合并和解压数据
+
+**云端**　分卷全部传完后执行。脚本先逐卷检查 SHA256，再按顺序合并并直接解压，省去保存中间 tar 文件的空间。
+
+```bash
+cd /root/autodl-tmp/TAP-Baselines
+ls -lh /root/autodl-tmp/upload/dataset.part.*
+bash prepare_data.sh
+```
+
+成功时七行均显示 `OK`，最后显示已还原 DATA。出现 `FAILED` 或找不到文件时，仅重传对应分卷，再运行脚本。已有 DATA 的同学无需重复解压，直接执行下方检查。
+
+```bash
+cd /root/autodl-tmp/TAP-Baselines
+python run.py check
+```
+
+预期看到 dtd、caltech101、eurosat、oxford_pets、ucf101、food101 各一行 OK，最后显示 `Verified package and data`。若报路径错误，检查是否多套了一层 DATA。此时项目应位于以下位置。
+
+```text
+/root/autodl-tmp/
+├── upload/                   七个分卷
+└── TAP-Baselines/
+    ├── run.py
+    ├── src/
+    └── DATA/
+        ├── caltech-101/
+        ├── dtd/
+        ├── eurosat/
+        ├── food-101/
+        ├── oxford_pets/
+        └── ucf101/
+```
+
+## 5. 安装依赖并准备 CLIP 权重
+
+**云端**　使用镜像自带的 PyTorch 环境。以下命令不会主动安装另一套 torch。确保最后能打印 GPU 名称。
+
+```bash
+cd /root/autodl-tmp/TAP-Baselines
+python -m pip install -r requirements.txt
+python -c "import torch, torchvision; print(torch.__version__, torchvision.__version__); assert torch.cuda.is_available(), 'CUDA unavailable'; print(torch.cuda.get_device_name(0))"
+mkdir -p ~/.cache/clip
+```
+
+首次运行会尝试下载 ViT-B/16 权重。若云端无法访问下载站，可在电脑上下载 [项目所用的官方 ViT-B-16.pt](https://openaipublic.azureedge.net/clip/models/5806e77cd80f8b59890b7e101eabd078d9fb84e6937f9e85e4ecb61988df416f/ViT-B-16.pt)，或向组长索取已有文件。上传到第 3 步的 upload 目录，**仅手动上传时**在云端执行以下命令。
+
+```bash
+cd /root/autodl-tmp/upload
+echo "5806e77cd80f8b59890b7e101eabd078d9fb84e6937f9e85e4ecb61988df416f  ViT-B-16.pt" | sha256sum -c - && cp ViT-B-16.pt ~/.cache/clip/
+```
+
+## 6. 每个模型先跑一个小实验
+
+**云端**　下方任务在后台运行，关闭网页后仍继续，实例必须保持开机。
+
+```bash
+cd /root/autodl-tmp/TAP-Baselines
+nohup python -u run.py smoke > smoke.log 2>&1 < /dev/null &
+echo $! > smoke.pid
+tail -f smoke.log
+```
+
+按 **Ctrl+C** 只退出上面的日志查看。用以下命令检查进度。
+
+```bash
+cd /root/autodl-tmp/TAP-Baselines
+ps -p "$(cat smoke.pid)" -o pid,etime,cmd
+tail -n 25 smoke.log
+python run.py status
+```
+
+首次运行时，DMN 跑 Caltech101，其他方法跑 DTD，均为 1-shot、seed 1。**等进程结束且六行均为 1/90 后再继续**。若是续跑，已通过的数量可以更多。遇到 FAILED 先看第 8 步。小试结果计入正式成绩。
+
+## 7. 启动正式实验
+
+**云端**　只启动一次。默认运行 GDA、ProKeR + CLAP、CLAP、TIMO-S、APE-T、DMN。不要另开一份任务，也不用手动循环 seed。
+
+```bash
+cd /root/autodl-tmp/TAP-Baselines
+nohup python -u run.py run >> full.log 2>&1 < /dev/null &
+echo $! > full.pid
+tail -f full.log
+```
+
+看见 `Running` 后可以按 **Ctrl+C** 退出日志查看。不要在任务运行期间关机、释放实例或更改环境。
+
+<a id="step8"></a>
+## 8. 查看进度、排错和断点续跑
+
+**云端**　重新打开 JupyterLab 终端后执行。
+
+```bash
+cd /root/autodl-tmp/TAP-Baselines
+ps -p "$(cat full.pid)" -o pid,etime,cmd
+tail -n 20 full.log
+python run.py status
+nvidia-smi
+df -h .
+```
+
+主日志只记录任务切换，单格可能很久没有新行。看 `Running 方法 数据集 shot seed`，按下方格式查看对应的详细日志。例如 DMN 的小试先产出 val.log，测试开始后才会有 run.log。
+
+```bash
+cd /root/autodl-tmp/TAP-Baselines
+tail -n 40 results/DMN/caltech101/1/1/val.log
+tail -n 40 results/DMN/caltech101/1/1/run.log
+```
+
+| 现象 | 操作 |
+|---|---|
+| 关闭网页后重新连接 | 先看 ps 和 status，仍在运行就继续等 |
+| 小试失败 | 查看 smoke.log 和对应格的 run.log、extract.log 或 val.log。原进程退出后，修好问题再执行第 6 步 |
+| 正式任务中断或个别模型失败 | 查看 full.log 中的 FAILED。修复后确认进程已结束，再执行第 7 步，完整结果会自动跳过 |
+| 找不到 full.pid | 先确认已进入项目目录。只启动过小试时看 smoke.pid 和 smoke.log |
+| BlockingIOError | 检查已有进程，不要删锁文件或重复启动 |
+| CUDA out of memory | 保存模型名、数据集、shot、seed、最后 40 行日志和 nvidia-smi 输出，发给组长。保留原配置 |
+| Changed source、Unexpected split 或结果不一致 | 停止续跑并联系组长，保留原始目录。不要自行执行 freeze.py 或手填成绩 |
+
+某一方法失败后程序会继续其他方法，所以看到程序结束不代表全部完成。以 status 为准。
+
+## 9. 验收并生成回传包
+
+**云端**　确认正式进程已退出，再执行以下步骤。
+
+```bash
+cd /root/autodl-tmp/TAP-Baselines
+python run.py status
+```
+
+应当看到以下六行。
+
+```text
+GDA 90/90
+ProKeR_CLAP_joint 90/90
+CLAP 90/90
+TIMO-S 90/90
+APE-T 90/90
+DMN 90/90
+```
+
+六行全部通过后执行以下命令。记录最后打印的 SHA256，下载后对照。
+
+```bash
+cd /root/autodl-tmp/TAP-Baselines
+python run.py pack && sha256sum return_GDA_ProKeR_CLAP_joint_CLAP_TIMO-S_APE-T_DMN.tar.gz
+```
+
+缺结果会拒绝打包。若组长只需要先收一个已经完成的模型，可以执行 `python run.py pack --methods GDA`，得到 `return_GDA.tar.gz`。完整包包含各模型 summary.csv、逐种子成绩、支持集清单和日志。
+
+## 10. 下载到本机并交付
+
+1. **网页**　在 JupyterLab 左侧进入 `autodl-tmp/TAP-Baselines`，点击刷新。右键第 9 步生成的 `return_GDA_ProKeR_CLAP_joint_CLAP_TIMO-S_APE-T_DMN.tar.gz`，选 **Download / 下载**。等待浏览器下载完成。无需下载 DATA、work、src 或整个实例。
+2. **本机**　如果浏览器下载不稳定，也可以打开 Windows PowerShell，用自己实例的端口和地址执行以下命令。两种下载方式任选其一。
+
+```powershell
+$Port = 35394
+$Server = "root@region-1.autodl.com"
+Set-Location "$HOME\Downloads"
+scp -P $Port "${Server}:/root/autodl-tmp/TAP-Baselines/return_GDA_ProKeR_CLAP_joint_CLAP_TIMO-S_APE-T_DMN.tar.gz" .
+```
+
+3. **本机**　打开实际下载目录，在地址栏输入 `powershell` 并回车，执行以下命令。若浏览器给文件名加了序号，先把命令中的文件名改成实际名称。
+
+```powershell
+$File = "return_GDA_ProKeR_CLAP_joint_CLAP_TIMO-S_APE-T_DMN.tar.gz"
+Get-FileHash -Algorithm SHA256 -LiteralPath $File
+(tar -tzf $File | Select-String '/result\.json$').Count
+```
+
+4. 对照第 9 步的 SHA256，忽略大小写。完整包计数应为 **540**。校验不一致时重新下载。把原始压缩包、校验值和第 9 步的进度截图发给组长。另见 [AutoDL 下载说明](https://www.autodl.com/docs/down/)。
+5. 确认本机已安全保存结果、没有其他任务后，在控制台关机以节省费用。组长验收前保留云端工作目录，不要释放实例。
+
