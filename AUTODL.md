@@ -6,6 +6,28 @@
 
 本文按 Windows 电脑和一台 AutoDL 单卡 Linux 实例编写。标有 **云端** 的命令粘贴到 AutoDL 的 JupyterLab 终端。标有 **本机** 的命令在自己电脑的 PowerShell 执行。第一次按顺序做。已经开始跑的同学直接看[第 8 步](#step8)。
 
+<a id="protocol"></a>
+## 开跑前确认对比口径
+
+**V24（Tip-Adapter-F-Plus，S3）属于冻结 CLIP 主干的可训练少样本方法，另含传导式测试时适应。** 它和下表各方法都用于图像分类，但使用的标注、梯度和测试信息不同。shot 统计每类带标签的支持样本数。下表的“训练”指下游适配时通过梯度优化参数，不包含 CLIP 预训练。验证集选参、闭式估计及缓存更新分别说明。
+
+| 方法 | 支持集 | 有监督梯度训练 | 测试阶段 | 本仓库入口 |
+|---|---|---|---|---|
+| V24（本文） | 1/2/4/8/16 | 有 | 无标签测试特征上优化仿射参数，更新动态缓存 | 主项目单独运行 |
+| APE-T、CLAP、ProKeR + CLAP | 同上 | 有 | 用训练好的分类器预测 | `--methods APE-T CLAP ProKeR_CLAP_joint` |
+| DMN 微调版 | 同上 | 有 | 微调后按预测更新动态记忆 | `--methods DMN`，自动加 `--ft` |
+| Tip-Adapter-F、FMA、TOGA | 同上 | 有 | 使用已训练的模型 | 已有结果，TOGA 可选 |
+| GDA-CLIP、TIMO-S | 同上 | 无 | 从支持集估计统计量，验证选参后预测 | `--methods GDA-CLIP TIMO-S` |
+| Zero-shot CLIP | 0 | 无 | 固定文本分类器，项目使用验证集选择文本权重 | 已有结果 |
+| TDA、BoostAdapter、DOTA | 0 | 无 | 在线更新缓存或分布统计量，无反向传播 | `--methods TDA BoostAdapter DOTA` |
+| DPE | 0 | 无 | 使用无标签测试输入，反向传播更新原型残差 | `--methods DPE` |
+| ZLaP | 0 | 无 | 整个无标签测试集联合构图和标签传播 | `--methods ZLaP` |
+| ZERO | 0 | 无 | 单图多视图筛选和投票 | `--methods ZERO` |
+
+**如何核对 V24。** 主项目 `Tip-Adapter/run_comparative.py` 读取 `result['Plus']['S3']`。在 `experiments/plus_pipeline.py` 中，S2A 使用 `train_loader_F` 的标签做交叉熵监督，CLIP 图像编码在 `torch.no_grad()` 内，适配参数通过 AdamW 更新。S3 以无标签测试特征计算熵、多样性和锚定损失，更新 `tta_gamma`、`tta_shift` 和动态缓存，按验证集选步。选择初始状态也不改变整个流程执行过优化的事实。V24 代码在主项目中，运行本仓库不会重跑 V24。
+
+**论文汇总。** 0-shot 单列为参考，少样本按相同 shot 比较，标明是否利用测试流或完整测试集。若要衡量传导式适应带来的增益，另列同一配置、同一种子的 V24 S2 与 S3 差值。不要将 S3 与仅逐图推理方法的差值全部归因于监督训练。旧版 APE 和 DMN-TF† 不得直接改名为 APE-T 和 DMN。
+
 ## 已有旧版目录时
 
 保留原工作目录。新清单与旧缓存、成绩不兼容，不能在已运行的旧目录直接续跑新版。旧数据在下列位置时，可在云端新建一份代码目录并复用 DATA。确认目标目录尚不存在。
@@ -163,6 +185,26 @@ python run.py pack --suite "$suite" && sha256sum "return_${suite}.tar.gz"
 - 零样本应为 6 × 18/18，下载 `return_zero.tar.gz`，验收 108 条。结果位于 `results/方法/数据集/0/seed/`，test.json 记录测试顺序摘要。三次改变顺序或增强，共用同一测试集。ZLaP 使用完整无标签测试集，BoostAdapter 和 ZERO 各使用 64 个视图，耗时可能较长。
 - 少样本应为 6 × 90/90，下载 `return_few.tar.gz`，验收 540 条。仅补三个统一版本时，以上各条 Python 命令将 `--suite "$suite"` 换成 `--methods APE-T GDA-CLIP DMN`，日志变量改为 `suite=APE-T_GDA-CLIP_DMN`，交付 `return_APE-T_GDA-CLIP_DMN.tar.gz` 共 270 条。
 - 按第 10 步替换文件名并核验，无需再跑全量。中断后只启动原分组，已完成项会自动跳过。使用同一批新结果重算均值和总体标准差，不能把新版标准差填到旧版均值旁。
+
+### 仅补跑可训练少样本方法
+
+如分工只包含本仓库默认队列中的四个有监督训练方法，完成第 5 步后使用下列命令。已跑全量或少样本组时无需再训练。单独验收时可以直接执行 status 和 pack。
+
+```bash
+methods=(APE-T CLAP ProKeR_CLAP_joint DMN)
+python run.py smoke --methods "${methods[@]}" && {
+  nohup python -u run.py run --methods "${methods[@]}" >> supervised.log 2>&1 < /dev/null &
+  echo $! > supervised.pid
+}
+```
+
+重新连接后进入仓库，检查进程和结果。四项均为 90/90，且进程退出后再打包。第 10 步按下方文件名验收 360 条。
+
+```bash
+ps -p "$(cat supervised.pid)" -o pid,etime,cmd
+python run.py status --methods APE-T CLAP ProKeR_CLAP_joint DMN
+python run.py pack --methods APE-T CLAP ProKeR_CLAP_joint DMN && sha256sum return_APE-T_CLAP_ProKeR_CLAP_joint_DMN.tar.gz
+```
 
 <a id="pair"></a>
 ## 仅补跑 APE-T 和微调版 DMN
