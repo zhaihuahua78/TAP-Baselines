@@ -15,7 +15,9 @@ from torch.nn import functional as F
 
 torch.manual_seed(17)
 torch.set_num_threads(1)
-assert run.DEFAULT == ['GDA','ProKeR_CLAP_joint','CLAP','TIMO-S','APE-T','DMN']
+assert run.DEFAULT == run.FEW + run.ZERO
+assert run.ZERO == ['TDA','ZLaP','DPE','BoostAdapter','ZERO','DOTA']
+assert run.FEW == ['GDA-CLIP','ProKeR_CLAP_joint','CLAP','TIMO-S','APE-T','DMN']
 run.verify()
 os.chdir(root/'src'/'ProKeR')
 x = F.normalize(torch.randn(100,16))
@@ -78,3 +80,10 @@ fresh.load_state_dict(head.state_dict())
 torch.testing.assert_close(predict(fresh),predict(head))
 print('DMN fine-tuning and restore OK')
 
+
+sys.path.insert(0,str(run.SRC))
+from zeroshot.ZERO.model import vote
+from zeroshot.ZLaP.model import predict
+assert vote(torch.tensor([[0.,1.]]*64),100.).item()==1
+assert predict(torch.eye(3),torch.eye(3)).tolist()==[0,1,2]
+print('PASS: ZERO voting and ZLaP propagation')

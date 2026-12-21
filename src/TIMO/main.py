@@ -80,7 +80,9 @@ def main():
         test_features, test_labels = loda_val_test_feature(cfg, "test")
 
 
-    if os.environ['METHOD']=='APE-T':
+    if os.environ['METHOD']=='GDA-CLIP':
+        score = GDA_CLIP(cfg, val_features, val_labels, test_features, test_labels, clip_weights_cupl)
+    elif os.environ['METHOD']=='APE-T':
         from ape_train import fit
         text = torch.load(os.path.join(cache_dir,'text_weights_gpt_t.pt'),weights_only=True)
         score = fit(cfg,clip_model,cache_keys,cache_values,text,val_features,val_labels,test_features,test_labels)

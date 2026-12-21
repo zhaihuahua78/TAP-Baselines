@@ -73,3 +73,15 @@ def bind(dataset):
     if list(dataset.train_x)!=dataset._train_x:
         raise ValueError('Support binding failed')
 
+
+def test_order(n, seed):
+    order = list(range(n))
+    random.Random(seed).shuffle(order)
+    return order
+
+
+def test_info(root, ds, seed):
+    _, split, digest = layout(root, ds)
+    order = test_order(len(split['test']), seed)
+    return dict(split_sha256=digest, seed=seed, test=len(order),
+                order_sha256=hashlib.sha256(json.dumps(order).encode()).hexdigest())

@@ -1,17 +1,32 @@
 """Single GPU, serial evaluation. No dependency on the original project checkout."""
 import argparse, csv, itertools, json, os, platform, statistics, subprocess, sys, tarfile, time
 from pathlib import Path
-from protocol import DATA, layout, support, sha
+from protocol import DATA, layout, support, sha, test_info
 
 ROOT=Path(__file__).resolve().parent
 SRC=ROOT/'src'
 OUT=ROOT/'results'
 WORK=ROOT/'work'
 BACKBONE='ViT-B/16'
-GROUP={'GDA':'GDA','ProKeR_CLAP_joint':'ProKeR','CLAP':'ProKeR','TIMO-S':'TIMO','APE-T':'TIMO','DMN':'DMN','TOGA':'TOGA'}
-DEFAULT=list(GROUP)[:-1]
+FEW = ['GDA-CLIP', 'ProKeR_CLAP_joint', 'CLAP', 'TIMO-S', 'APE-T', 'DMN']
+ZERO = ['TDA', 'ZLaP', 'DPE', 'BoostAdapter', 'ZERO', 'DOTA']
+DEFAULT = FEW + ZERO
+GROUP = {'GDA-CLIP':'TIMO', 'ProKeR_CLAP_joint':'ProKeR', 'CLAP':'ProKeR',
+         'TIMO-S':'TIMO', 'APE-T':'TIMO', 'DMN':'DMN', 'TOGA':'TOGA',
+         **{method:'zeroshot' for method in ZERO}}
 SHOTS=[1,2,4,8,16]
 SEEDS=[1,2,3]
+
+def budgets(method):
+    return [0] if method in ZERO else SHOTS
+
+def record(data, method, ds, shot, seed):
+    if shot not in budgets(method):
+        raise ValueError(f'Invalid budget {method} {shot}')
+    return test_info(data,ds,seed) if method in ZERO else support(data,ds,shot,seed)
+
+def record_file(method):
+    return 'test.json' if method in ZERO else 'support.json'
 
 def save(p,obj):
     tmp=p.with_suffix('.tmp')
@@ -41,16 +56,18 @@ def checked(cell,meta,info):
         return None
     r=json.loads(p.read_bytes())
     if (any(r.get(a)!=b for a,b in meta.items()) or r.get('status')!='completed'
-        or json.loads((cell/'support.json').read_bytes())!=info
+        or json.loads((cell/record_file(meta['method'])).read_bytes())!=info
         or not 0<=r['top1_pct']<=100 or not (cell/'run.log').exists()
         or float(lookup(cell/'run.log','RESULT')[0])!=r['top1_pct']):
         raise ValueError(f'Inconsistent result, inspect {cell}')
+    if meta['method'] in ZERO and int(lookup(cell/'run.log','TEST_COUNT')[0]) != info['test']:
+        raise ValueError(f'Invalid test count {cell}')
     if meta['method']=='DMN' and list(map(float,lookup(cell/'val.log','SELECT')))!=r['val_selected']:
         raise ValueError(f'Invalid validation weights {cell}')
     return r['top1_pct']
 
 def execute(data,m,ds,k,seed,version):
-    info=support(data,ds,k,seed)
+    info=record(data,m,ds,k,seed)
     meta=identity(m,ds,k,seed,info,version)
     cell=OUT/m/ds/str(k)/str(seed)
     if checked(cell,meta,info) is not None:
@@ -62,7 +79,7 @@ def execute(data,m,ds,k,seed,version):
     job=task/str(k)/str(seed)
     job.mkdir(parents=True,exist_ok=True)
     cell.mkdir(parents=True,exist_ok=True)
-    save(cell/'support.json',info)
+    save(cell/record_file(meta['method']),info)
     start=time.monotonic()
     env=dict(os.environ,DATA_ROOT=str(data),TIPADAPTER_DATA=str(data),TIPADAPTER_BACKBONE=BACKBONE,
              METHOD=m,DS=ds,SHOT=str(k),SEED=str(seed),CELL_DIR=str(job),FEATURES=str(task),
@@ -77,27 +94,28 @@ def execute(data,m,ds,k,seed,version):
             raise RuntimeError(f'Exit {code}, inspect {logfile}')
         return logfile
     selected=[]
-    if m in ('GDA','TIMO-S','APE-T'):
-        cfgpath=repo/('configs/few_shots' if m=='GDA' else 'configs')/(ds+'.yaml')
+    if m in ZERO:
+        log=call(['evaluate.py'])
+        if int(lookup(log,'TEST_COUNT')[0]) != info['test']:
+            raise ValueError('Incomplete test stream')
+    elif GROUP[m]=='TIMO':
+        cfgpath=repo/'configs'/(ds+'.yaml')
         cfg=yaml.safe_load(cfgpath.read_text(encoding='utf8'))
         if cfg['dataset']!=ds:
             raise ValueError(cfgpath)
         cfg.update(root_path=str(data),backbone=BACKBONE,shots=k,seed=seed)
         config=job/'config.yaml'
         config.write_text(yaml.safe_dump(cfg),encoding='utf8')
-        if m=='GDA':
-            log=call(['main_few_shots.py','--config',str(config)])
-        else:
-            cache=repo/'caches'/BACKBONE/str(seed)/ds
-            marker=job/'ready.json'
-            required=['common.done','val_f.pt','val_l.pt','test_f.pt','test_l.pt','text_weights_cupl_t_all.pt','text_weights_gpt_t.pt',
-                      f'keys_{k}shots.pt',f'values_{k}shots.pt',f'{k}_vecs_f.pt',f'{k}_labels_f.pt']
-            if not (marker.exists() and json.loads(marker.read_bytes())==info and all((cache/f).exists() for f in required)):
-                call(['extract_features_all.py'],'extract.log')
-                if not all((cache/f).exists() for f in required):
-                    raise RuntimeError(f'Incomplete cache {cache}')
-                save(marker,info)
-            log=call(['main.py','--config',str(config),'--shot',str(k),'--seed',str(seed)])
+        cache=repo/'caches'/BACKBONE/str(seed)/ds
+        marker=job/'ready.json'
+        required=['common.done','val_f.pt','val_l.pt','test_f.pt','test_l.pt','text_weights_cupl_t_all.pt','text_weights_gpt_t.pt',
+                  f'keys_{k}shots.pt',f'values_{k}shots.pt',f'{k}_vecs_f.pt',f'{k}_labels_f.pt']
+        if not (marker.exists() and json.loads(marker.read_bytes())==info and all((cache/f).exists() for f in required)):
+            call(['extract_features_all.py'],'extract.log')
+            if not all((cache/f).exists() for f in required):
+                raise RuntimeError(f'Incomplete cache {cache}')
+            save(marker,info)
+        log=call(['main.py','--config',str(config),'--shot',str(k),'--seed',str(seed)])
         selected=list(map(float,lookup(log,'SELECT')))
     elif m in ('CLAP','ProKeR_CLAP_joint'):
         weights=Path.home()/'.cache'/'clip'
@@ -140,28 +158,38 @@ def summary(data,methods,version):
         with (folder/'summary.csv').open('w',newline='') as f:
             w=csv.writer(f)
             w.writerow(['dataset','shot','seed1','seed2','seed3','mean','std_ddof0'])
-            for ds,k in itertools.product(DATA,SHOTS):
+            for ds,k in itertools.product(DATA,budgets(m)):
                 scores=[]
                 for seed in SEEDS:
-                    info=support(data,ds,k,seed)
+                    info=record(data,m,ds,k,seed)
                     meta=identity(m,ds,k,seed,info,version)
                     scores.append(checked(folder/ds/str(k)/str(seed),meta,info))
                 count+=sum(v is not None for v in scores)
                 stats=['',''] if None in scores else [statistics.mean(scores),statistics.pstdev(scores)]
                 w.writerow([ds,k,*scores,*stats])
-        print(m,f'{count}/90',flush=True)
-        complete &= count==90
+        total=len(DATA)*len(budgets(m))*len(SEEDS)
+        print(m,f'{count}/{total}',flush=True)
+        complete &= count==total
     return complete
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('action',choices=['check','smoke','run','status','pack'])
     p.add_argument('--data',type=Path,default=ROOT/'DATA')
-    p.add_argument('--methods',nargs='+',choices=GROUP,default=DEFAULT)
+    scope=p.add_mutually_exclusive_group()
+    scope.add_argument('--methods',nargs='+',choices=GROUP)
+    scope.add_argument('--suite',choices=['all','few','zero'],default='all')
     p.add_argument('--datasets',nargs='+',choices=DATA,default=list(DATA))
-    p.add_argument('--shots',nargs='+',type=int,choices=SHOTS,default=SHOTS)
+    p.add_argument('--shots',nargs='+',type=int,choices=SHOTS,help='Only applies to few-shot tasks')
     p.add_argument('--seeds',nargs='+',type=int,choices=SEEDS,default=SEEDS)
     a=p.parse_args()
+    if a.methods is None:
+        a.methods={'all':DEFAULT,'few':FEW,'zero':ZERO}[a.suite]
+    if len(set(a.methods))!=len(a.methods):
+        p.error('Duplicate method')
+    if a.shots and any(m in ZERO for m in a.methods):
+        p.error('Select --suite few or choose few-shot --methods when specifying --shots')
+    a.shots=a.shots or SHOTS
     data=a.data.resolve()
     version=verify()
     for ds in a.datasets:
@@ -194,7 +222,7 @@ def main():
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         failures=[]
         for m in a.methods:
-            todo=[('caltech101' if m=='DMN' else 'dtd',1,1)] if a.action=='smoke' else itertools.product(a.datasets,a.shots,a.seeds)
+            todo=[('caltech101' if m=='DMN' else 'dtd',budgets(m)[0],1)] if a.action=='smoke' else itertools.product(a.datasets,[0] if m in ZERO else a.shots,a.seeds)
             for ds,k,s in todo:
                 try:
                     execute(data,m,ds,k,s,version)
@@ -210,7 +238,8 @@ def main():
         if a.action=='pack':
             if not ok:
                 raise SystemExit('Missing results. Run status before packing.')
-            target=ROOT/('return_'+'_'.join(a.methods)+'.tar.gz')
+            label = 'all' if a.methods==DEFAULT else 'few' if a.methods==FEW else 'zero' if a.methods==ZERO else '_'.join(a.methods)
+            target=ROOT/('return_'+label+'.tar.gz')
             with tarfile.open(target,'w:gz') as archive:
                 for m in a.methods:
                     archive.add(OUT/m,arcname=m)

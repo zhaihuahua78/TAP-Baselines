@@ -1,10 +1,22 @@
-# 在 AutoDL 跑完六个对比模型
+# 在 AutoDL 运行 12 个对比模型
 
-**交付目标**　六个方法各 90 条成绩，共 540 条。最后把一个 `return_*.tar.gz` 文件下载到电脑，核验后交给组长。无需上传原来的 Tip-Adapter 项目，也不用下载训练缓存。
+**交付目标**　6 个少样本方法各 90 条，6 个零样本方法各 18 条，共 648 条。最后把一个 `return_*.tar.gz` 文件下载到电脑，核验后交给组长。无需上传原来的 Tip-Adapter 项目，也不用下载训练缓存。
 
-**先确认分工。** 六项全跑按第 1–10 步执行。仅分配到 APE-T 和微调版 DMN 时，做完第 1–5 步直接进入[双模型补跑](#pair)，交付 180 条。六项已包含这两项，同一工作目录一次只开一个队列。
+**先确认分工。** 12 项全跑按第 1–10 步执行。仅分配到 APE-T 和微调版 DMN 时，做完第 1–5 步直接进入[双模型补跑](#pair)，交付 180 条。只跑零样本或少样本请看[分组运行](#suite)。全量已包含这两项，同一工作目录一次只开一个队列。
 
 本文按 Windows 电脑和一台 AutoDL 单卡 Linux 实例编写。标有 **云端** 的命令粘贴到 AutoDL 的 JupyterLab 终端。标有 **本机** 的命令在自己电脑的 PowerShell 执行。第一次按顺序做。已经开始跑的同学直接看[第 8 步](#step8)。
+
+## 已有旧版目录时
+
+保留原工作目录。新清单与旧缓存、成绩不兼容，不能在已运行的旧目录直接续跑新版。旧数据在下列位置时，可在云端新建一份代码目录并复用 DATA。确认目标目录尚不存在。
+
+```bash
+cd /root/autodl-tmp
+test -d TAP-Baselines/DATA && git clone https://github.com/zhaihuahua78/TAP-Baselines.git TAP-Baselines-v2 && ln -s /root/autodl-tmp/TAP-Baselines/DATA TAP-Baselines-v2/DATA
+cd /root/autodl-tmp/TAP-Baselines-v2 && python run.py check
+```
+
+校验成功后跳到第 5 步，后续命令和下载路径中的目录名统一换成 `TAP-Baselines-v2`。同一版本中断时直接按第 8 步续跑。
 
 ## 1. 在电脑上检查文件，打开云端终端
 
@@ -122,10 +134,40 @@ cd /root/autodl-tmp/upload
 echo "5806e77cd80f8b59890b7e101eabd078d9fb84e6937f9e85e4ecb61988df416f  ViT-B-16.pt" | sha256sum -c - && cp ViT-B-16.pt ~/.cache/clip/
 ```
 
+<a id="suite"></a>
+## 分组运行（只负责一组时使用）
+
+完成第 1–5 步后，在仓库根目录执行。只跑零样本用 `suite=zero`，只跑少样本将首行换成 `suite=few`。小试成功后才启动正式队列。
+
+```bash
+suite=zero
+python run.py smoke --suite "$suite" && {
+  nohup python -u run.py run --suite "$suite" >> "$suite.log" 2>&1 < /dev/null &
+  echo $! > "$suite.pid"
+}
+```
+
+重新打开终端后先进入仓库，按原分工设置首行。进程结束且六项齐全后再打包。
+
+```bash
+suite=zero
+ps -p "$(cat "$suite.pid")" -o pid,etime,cmd
+tail -n 20 "$suite.log"
+python run.py status --suite "$suite"
+```
+
+```bash
+python run.py pack --suite "$suite" && sha256sum "return_${suite}.tar.gz"
+```
+
+- 零样本应为 6 × 18/18，下载 `return_zero.tar.gz`，验收 108 条。结果位于 `results/方法/数据集/0/seed/`，test.json 记录测试顺序摘要。三次改变顺序或增强，共用同一测试集。ZLaP 使用完整无标签测试集，BoostAdapter 和 ZERO 各使用 64 个视图，耗时可能较长。
+- 少样本应为 6 × 90/90，下载 `return_few.tar.gz`，验收 540 条。仅补三个统一版本时，以上各条 Python 命令将 `--suite "$suite"` 换成 `--methods APE-T GDA-CLIP DMN`，日志变量改为 `suite=APE-T_GDA-CLIP_DMN`，交付 `return_APE-T_GDA-CLIP_DMN.tar.gz` 共 270 条。
+- 按第 10 步替换文件名并核验，无需再跑全量。中断后只启动原分组，已完成项会自动跳过。使用同一批新结果重算均值和总体标准差，不能把新版标准差填到旧版均值旁。
+
 <a id="pair"></a>
 ## 仅补跑 APE-T 和微调版 DMN
 
-**全跑六项请跳过本节，直接到[第 6 步](#step6)。** 本节所有命令使用同一组参数 `--methods APE-T DMN`。APE-T 训练残差和样本权重，DMN 由调度器自动传入 `--ft`，验证选参后锁定权重测试。无需手动加 `--ft`，不要导入旧 APE 或 DMN-TF 结果。
+**全跑 12 项请跳过本节，直接到[第 6 步](#step6)。** 本节所有命令使用同一组参数 `--methods APE-T DMN`。APE-T 训练残差和样本权重，DMN 由调度器自动传入 `--ft`，验证选参后锁定权重测试。无需手动加 `--ft`，不要导入旧 APE 或 DMN-TF 结果。
 
 **小试。** 在云端依次执行，等待结束。APE-T 使用 DTD，DMN 使用 Caltech101，均为 1-shot、seed 1。首次运行两项都应为 1/90。已通过的结果会自动跳过。
 
@@ -193,11 +235,11 @@ tail -n 25 smoke.log
 python run.py status
 ```
 
-首次运行时，DMN 跑 Caltech101，其他方法跑 DTD，均为 1-shot、seed 1。**等进程结束且六行均为 1/90 后再继续**。若是续跑，已通过的数量可以更多。遇到 FAILED 先看第 8 步。小试结果计入正式成绩。
+首次运行时，DMN 跑 Caltech101，其他方法跑 DTD，均为 seed 1。**等进程结束，少样本六项均为 1/90（1-shot），零样本六项均为 1/18（0-shot）后再继续**。若是续跑，已通过的数量可以更多。遇到 FAILED 先看第 8 步。小试结果计入正式成绩。
 
 ## 7. 启动正式实验
 
-**云端**　只启动一次。默认运行 GDA、ProKeR + CLAP、CLAP、TIMO-S、APE-T、微调版 DMN。每篇论文固定一个版本，不再跑单独的 ProKeR、TIMO、APE 或 DMN-TF。CLAP 来自另一篇论文。不要另开一份任务，也不用手动循环 seed。
+**云端**　只启动一次。默认运行 GDA-CLIP（TIMO 实现）、ProKeR + CLAP、CLAP、TIMO-S、APE-T、微调版 DMN，以及 TDA、ZLaP、DPE、BoostAdapter、ZERO、DOTA。每篇论文固定一个版本，不再跑单独的 ProKeR、TIMO、APE 或 DMN-TF。CLAP 来自另一篇论文。不要另开一份任务，也不用手动循环 seed。
 
 ```bash
 cd /root/autodl-tmp/TAP-Baselines
@@ -251,46 +293,52 @@ cd /root/autodl-tmp/TAP-Baselines
 python run.py status
 ```
 
-应当看到以下六行。
+应当看到以下 12 行。
 
 ```text
-GDA 90/90
+GDA-CLIP 90/90
 ProKeR_CLAP_joint 90/90
 CLAP 90/90
 TIMO-S 90/90
 APE-T 90/90
 DMN 90/90
+TDA 18/18
+ZLaP 18/18
+DPE 18/18
+BoostAdapter 18/18
+ZERO 18/18
+DOTA 18/18
 ```
 
-六行全部通过后执行以下命令。记录最后打印的 SHA256，下载后对照。
+12 行全部通过后执行以下命令。记录最后打印的 SHA256，下载后对照。
 
 ```bash
 cd /root/autodl-tmp/TAP-Baselines
-python run.py pack && sha256sum return_GDA_ProKeR_CLAP_joint_CLAP_TIMO-S_APE-T_DMN.tar.gz
+python run.py pack && sha256sum return_all.tar.gz
 ```
 
-缺结果会拒绝打包。若组长只需要先收一个已经完成的模型，可以执行 `python run.py pack --methods GDA`，得到 `return_GDA.tar.gz`。完整包包含各模型 summary.csv、逐种子成绩、支持集清单和日志。
+缺结果会拒绝打包。若组长只需要先收一个已经完成的模型，可以执行 `python run.py pack --methods GDA-CLIP`，得到 `return_GDA-CLIP.tar.gz`。完整包包含各模型 summary.csv、逐种子成绩、支持集或测试顺序清单和日志。
 
 ## 10. 下载到本机并交付
 
-1. **网页**　在 JupyterLab 左侧进入 `autodl-tmp/TAP-Baselines`，点击刷新。右键第 9 步生成的 `return_GDA_ProKeR_CLAP_joint_CLAP_TIMO-S_APE-T_DMN.tar.gz`，选 **Download / 下载**。等待浏览器下载完成。无需下载 DATA、work、src 或整个实例。
+1. **网页**　在 JupyterLab 左侧进入 `autodl-tmp/TAP-Baselines`，点击刷新。右键第 9 步生成的 `return_all.tar.gz`，选 **Download / 下载**。等待浏览器下载完成。无需下载 DATA、work、src 或整个实例。
 2. **本机**　如果浏览器下载不稳定，也可以打开 Windows PowerShell，用自己实例的端口和地址执行以下命令。两种下载方式任选其一。
 
 ```powershell
 $Port = 35394
 $Server = "root@region-1.autodl.com"
 Set-Location "$HOME\Downloads"
-scp -P $Port "${Server}:/root/autodl-tmp/TAP-Baselines/return_GDA_ProKeR_CLAP_joint_CLAP_TIMO-S_APE-T_DMN.tar.gz" .
+scp -P $Port "${Server}:/root/autodl-tmp/TAP-Baselines/return_all.tar.gz" .
 ```
 
 3. **本机**　打开实际下载目录，在地址栏输入 `powershell` 并回车，执行以下命令。若浏览器给文件名加了序号，先把命令中的文件名改成实际名称。
 
 ```powershell
-$File = "return_GDA_ProKeR_CLAP_joint_CLAP_TIMO-S_APE-T_DMN.tar.gz"
+$File = "return_all.tar.gz"
 Get-FileHash -Algorithm SHA256 -LiteralPath $File
 (tar -tzf $File | Select-String '/result\.json$').Count
 ```
 
-4. 对照第 9 步的 SHA256，忽略大小写。完整包计数应为 **540**。校验不一致时重新下载。把原始压缩包、校验值和第 9 步的进度截图发给组长。另见 [AutoDL 下载说明](https://www.autodl.com/docs/down/)。
+4. 对照第 9 步的 SHA256，忽略大小写。完整包计数应为 **648**。校验不一致时重新下载。把原始压缩包、校验值和第 9 步的进度截图发给组长。另见 [AutoDL 下载说明](https://www.autodl.com/docs/down/)。
 5. 确认本机已安全保存结果、没有其他任务后，在控制台关机以节省费用。组长验收前保留云端工作目录，不要释放实例。
 

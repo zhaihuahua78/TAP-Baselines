@@ -184,6 +184,7 @@ def GDA_CLIP(cfg, val_features, val_labels, test_features, test_labels, clip_wei
         labels = torch.load(cfg['cache_dir'] + "/" + f"{cfg['shots']}_labels_f.pt", weights_only=False).float()
         alpha, W, b, _ = GDA(vecs, labels, clip_weights, val_features, val_labels)
         
+        print('SELECT', alpha)
         test_logits = 100. * test_features.float() @ clip_weights.float() + alpha * (test_features.float() @ W + b)
         notune_acc = cls_acc(test_logits, test_labels)    
         print("training-free acc:", notune_acc)
